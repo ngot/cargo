@@ -42,7 +42,7 @@ pub mod future_incompat;
 pub(crate) mod job_queue;
 pub(crate) mod layout;
 mod links;
-mod locking;
+pub(crate) mod locking;
 mod lto;
 mod output_depinfo;
 mod output_sbom;
@@ -746,33 +746,43 @@ fn verbose_if_simple_exit_code(err: Error) -> Error {
 }
 
 fn prebuild_lock_exclusive(lock: LockKey) -> Work {
-    Work::new(move |state| {
-        state.lock_exclusive(&lock)?;
-        Ok(())
-    })
+    Work::new(move |state| lock_unit(state, &lock, None))
 }
 
-/// Takes the lock a shared unit's job needs without deadlocking with other Cargos.
-///
-/// A Cargo holds a shared lock on every unit it built until its whole build ends, so blocking on
-/// the exclusive lock of a unit another Cargo built waits for that build to end, while that Cargo
-/// may be blocked on a unit this one holds. So when the exclusive lock is taken, wait for a shared
-/// one instead: it comes once the other Cargo finished the unit, and its output is then reused.
-/// Only a unit still stale after that, which another Cargo merely reads, waits for exclusive.
 fn prebuild_lock_or_reuse(
     lock: LockKey,
     built_elsewhere: Arc<dyn Fn() -> bool + Send + Sync>,
 ) -> Work {
-    Work::new(move |state| {
-        if state.try_lock_exclusive(&lock)? {
-            return Ok(());
-        }
-        state.downgrade_to_shared(&lock)?;
-        if built_elsewhere() {
-            return Ok(());
-        }
-        state.lock_exclusive(&lock)
-    })
+    Work::new(move |state| lock_unit(state, &lock, Some(&*built_elsewhere)))
+}
+
+/// Takes the lock a dirty unit's job needs without deadlocking with other Cargos.
+///
+/// A Cargo holds a shared lock on every unit it uses until its whole build ends, so blocking on
+/// the exclusive lock of a unit another Cargo uses waits for that build to end, while that Cargo
+/// may be blocked on a unit this one holds. So when the exclusive lock is taken, wait for a shared
+/// one instead: it comes once the other Cargo finished the unit, and its output is then reused.
+/// A unit still stale after that is one another Cargo uses with a different fingerprint; only the
+/// writer blocks for it, and any other build stops with [`Contended`](locking::Contended).
+fn lock_unit(
+    state: &JobState<'_, '_>,
+    lock: &LockKey,
+    built_elsewhere: Option<&(dyn Fn() -> bool + Send + Sync)>,
+) -> CargoResult<()> {
+    if state.try_lock_exclusive(lock)? {
+        return Ok(());
+    }
+    state.downgrade_to_shared(lock)?;
+    if built_elsewhere.is_some_and(|built_elsewhere| built_elsewhere()) {
+        return Ok(());
+    }
+    if state.try_lock_exclusive(lock)? {
+        return Ok(());
+    }
+    if state.may_block_on_locks() {
+        return state.lock_exclusive(lock);
+    }
+    Err(locking::Contended.into())
 }
 
 fn downgrade_lock_to_shared(lock: LockKey) -> Work {

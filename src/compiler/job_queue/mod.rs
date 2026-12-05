@@ -263,6 +263,8 @@ pub enum FixableWarnings {
 
 pub struct ErrorsDuringDrain {
     pub count: usize,
+    /// How many of `count` are [`Contended`](crate::compiler::locking::Contended) stops.
+    pub contended: usize,
 }
 
 struct ErrorToHandle {
@@ -822,12 +824,17 @@ impl<'gctx> DrainState<'gctx> {
         // successful and otherwise wait for pending work to finish if it failed
         // and then immediately return (or keep going, if requested by the build
         // config).
-        let mut errors = ErrorsDuringDrain { count: 0 };
+        let mut errors = ErrorsDuringDrain {
+            count: 0,
+            contended: 0,
+        };
         // CAUTION! Do not use `?` or break out of the loop early. Every error
         // must be handled in such a way that the loop is still allowed to
         // drain event messages.
         loop {
-            if errors.count == 0 || build_runner.bcx.build_config.keep_going {
+            if errors.contended == 0
+                && (errors.count == 0 || build_runner.bcx.build_config.keep_going)
+            {
                 if let Err(e) = self.spawn_work_if_possible(build_runner, jobserver_helper, scope) {
                     self.handle_error(&mut build_runner.bcx.gctx.shell(), &mut errors, e);
                 }
@@ -886,7 +893,8 @@ impl<'gctx> DrainState<'gctx> {
         {
             self.handle_error(&mut build_runner.bcx.gctx.shell(), &mut errors, e);
         }
-        if build_runner.bcx.build_config.emit_json() {
+        let restarting = errors.contended > 0 && errors.contended == errors.count;
+        if build_runner.bcx.build_config.emit_json() && !restarting {
             let mut shell = build_runner.bcx.gctx.shell();
             let msg = machine_message::BuildFinished {
                 success: errors.count == 0,
@@ -897,7 +905,10 @@ impl<'gctx> DrainState<'gctx> {
             }
         }
 
-        if let Some(error) = errors.to_error() {
+        if restarting {
+            // The build stopped to start again as the writer, so nothing was printed.
+            (Err(anyhow::Error::new(crate::compiler::locking::Contended)),)
+        } else if let Some(error) = errors.to_error() {
             // Any errors up to this point have already been printed via the
             // `display_error` inside `handle_error`.
             (Err(anyhow::Error::new(AlreadyPrintedError::new(error))),)
@@ -929,6 +940,16 @@ impl<'gctx> DrainState<'gctx> {
         new_err: impl Into<ErrorToHandle>,
     ) {
         let new_err = new_err.into();
+        if new_err
+            .error
+            .chain()
+            .any(|e| e.is::<crate::compiler::locking::Contended>())
+        {
+            // Not a failure: the build starts again once the running jobs end.
+            err_state.count += 1;
+            err_state.contended += 1;
+            return;
+        }
         if new_err.print_always || err_state.count == 0 {
             crate::display_error(&new_err.error, shell);
             if err_state.count == 0 && !self.active.is_empty() {

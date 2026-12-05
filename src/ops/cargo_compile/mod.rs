@@ -205,9 +205,25 @@ fn compile_ws<'a>(
     crate::workspace::gc::auto_gc(bcx.gctx);
     let build_runner = BuildRunner::new(&bcx)?;
     if options.build_config.dry_run {
-        build_runner.dry_run()
-    } else {
-        build_runner.compile(exec)
+        return build_runner.dry_run();
+    }
+    match build_runner.compile(exec) {
+        Err(e)
+            if e.chain()
+                .any(|e| e.is::<crate::compiler::locking::Contended>()) =>
+        {
+            // Every lock of the first attempt is released; wait for the writer lock holding none,
+            // then build again, now allowed to wait for the units other Cargos use.
+            let _writer = bcx.gctx.home().open_rw_exclusive_create(
+                ".package-build-writer-lock",
+                bcx.gctx,
+                "the build writer lock",
+            )?;
+            let build_runner = BuildRunner::new(&bcx)?;
+            build_runner.lock_manager.allow_blocking();
+            build_runner.compile(exec)
+        }
+        result => result,
     }
 }
 

@@ -166,6 +166,10 @@ impl<'a, 'gctx> JobState<'a, 'gctx> {
         self.lock_manager.try_lock(lock)
     }
 
+    pub fn may_block_on_locks(&self) -> bool {
+        self.lock_manager.may_block()
+    }
+
     pub fn downgrade_to_shared(&self, lock: &LockKey) -> CargoResult<()> {
         self.lock_manager.downgrade_to_shared(lock)
     }

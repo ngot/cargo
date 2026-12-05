@@ -566,3 +566,123 @@ fn concurrent_worktrees_do_not_deadlock() {
         }
     }
 }
+
+/// The unit lock files of package `name` in every shared build dir.
+fn unit_locks(name: &str) -> Vec<fs::File> {
+    let mut locks = Vec::new();
+    let mut dirs = vec![paths::cargo_home().join("targets")];
+    while let Some(dir) = dirs.pop() {
+        for entry in fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.file_name().unwrap() == ".lock"
+                && path
+                    .parent()
+                    .unwrap()
+                    .parent()
+                    .unwrap()
+                    .file_name()
+                    .unwrap()
+                    == name
+            {
+                locks.push(fs::File::open(&path).unwrap());
+            }
+        }
+    }
+    assert!(!locks.is_empty(), "no unit lock of `{name}`");
+    locks
+}
+
+/// Two worktrees that rebuild the same two shared units with different
+/// inputs both finish. A Cargo keeps the shared lock of each unit it built
+/// until its whole build ends, so when each had built one of the units it
+/// blocked on the exclusive lock of the other one forever. The test holds
+/// both units' locks while the builds start and lets go of one at a time, so
+/// each round one build wins the first unit and either may win the second.
+#[cargo_test]
+fn crossed_stale_units_do_not_deadlock() {
+    let lib =
+        |var: &str| format!("pub fn v() -> Option<&'static str> {{ option_env!(\"{var}\") }}\n");
+    Package::new("p", "1.0.0")
+        .file("src/lib.rs", &lib("FORK_TEST_P"))
+        .publish();
+    Package::new("q", "1.0.0")
+        .file("src/lib.rs", &lib("FORK_TEST_Q"))
+        .publish();
+    let p = git::new("foo", |p| {
+        p.file(
+            "Cargo.toml",
+            r#"
+                [package]
+                name = "foo"
+                version = "0.1.0"
+                edition = "2021"
+
+                [dependencies]
+                p = "1.0"
+                q = "1.0"
+            "#,
+        )
+        .file(
+            "src/lib.rs",
+            "pub fn t() -> usize { p::v().map_or(0, str::len) + q::v().map_or(0, str::len) }\n",
+        )
+    });
+    let worktree = paths::root().join("wt");
+    git2::Repository::open(p.root())
+        .unwrap()
+        .worktree("wt", &worktree, Some(&git2::WorktreeAddOptions::new()))
+        .unwrap();
+    let checkouts = [p.root(), worktree];
+    fork_cargo(&p, "build -q").run();
+    let (p_locks, q_locks) = (unit_locks("p"), unit_locks("q"));
+
+    for round in 0..8 {
+        for lock in p_locks.iter().chain(&q_locks) {
+            lock.lock_shared().unwrap();
+        }
+        let mut builds = [(&checkouts[0], "a"), (&checkouts[1], "b")]
+            .into_iter()
+            .map(|(dir, flavour)| {
+                fork_cargo(&p, "build -q")
+                    .cwd(dir)
+                    .env("FORK_TEST_P", format!("{flavour}{round}"))
+                    .env("FORK_TEST_Q", format!("{flavour}{round}"))
+                    .build_command()
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::piped())
+                    .spawn()
+                    .unwrap()
+            })
+            .collect::<Vec<_>>();
+        for locks in [&p_locks, &q_locks] {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            for lock in locks {
+                lock.unlock().unwrap();
+            }
+        }
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while builds
+            .iter_mut()
+            .any(|child| child.try_wait().unwrap().is_none())
+        {
+            if std::time::Instant::now() > deadline {
+                for child in &mut builds {
+                    let _ = child.kill();
+                }
+                panic!("the two builds deadlocked in round {round}");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        for child in builds {
+            let output = child.wait_with_output().unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
+}

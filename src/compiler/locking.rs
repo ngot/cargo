@@ -13,19 +13,50 @@ use std::{
     fmt::{Display, Formatter},
     path::PathBuf,
     sync::RwLock,
+    sync::atomic::{AtomicBool, Ordering},
 };
 use tracing::instrument;
 
 /// A struct to store the lock handles for build units during compilation.
 pub struct LockManager {
     locks: RwLock<HashMap<LockKey, FileLock>>,
+    /// Whether a job may block on a unit's exclusive lock; see [`Contended`].
+    may_block: AtomicBool,
 }
+
+/// A unit this build must rebuild whose exclusive lock another Cargo holds.
+///
+/// A Cargo keeps a shared lock on every unit it uses until its build ends. Two Cargos that each
+/// blocked on the exclusive lock of a unit the other uses would wait forever, so a build that
+/// cannot take one stops, lets go of all its locks, and builds again as the writer: it takes the
+/// writer lock while holding no other, so only one Cargo at a time may block on a unit, and every
+/// lock it waits for is released by a Cargo that never blocks on it in turn.
+#[derive(Debug)]
+pub struct Contended;
+
+impl Display for Contended {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        write!(f, "another Cargo uses a unit this build must rebuild")
+    }
+}
+
+impl std::error::Error for Contended {}
 
 impl LockManager {
     pub fn new() -> Self {
         Self {
             locks: RwLock::new(HashMap::default()),
+            may_block: AtomicBool::new(false),
         }
+    }
+
+    /// Lets jobs block on a unit's exclusive lock; only for the build that holds the writer lock.
+    pub fn allow_blocking(&self) {
+        self.may_block.store(true, Ordering::Relaxed);
+    }
+
+    pub fn may_block(&self) -> bool {
+        self.may_block.load(Ordering::Relaxed)
     }
 
     /// Takes a shared lock on a given [`Unit`]

@@ -582,6 +582,7 @@ fn cargo_rustdoc_json_should_output_to_target_dir() {
 [ROOT]/foo/build-dir/debug/build/foo/[HASH]/fingerprint/doc-lib-foo.timestamp
 [ROOT]/foo/build-dir/debug/build/foo/[HASH]/out/foo.json
 [ROOT]/foo/build-dir/debug/build/foo/[HASH]/.lock
+[ROOT]/foo/build-dir/debug/build/foo/[HASH]/.cargo-in-use.lock
 
 "#
     ]);

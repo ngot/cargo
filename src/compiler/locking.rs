@@ -11,6 +11,7 @@ use anyhow::bail;
 use cargo_util::collections::HashMap;
 use std::{
     fmt::{Display, Formatter},
+    fs::File,
     path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
     sync::{Mutex, RwLock},
@@ -111,6 +112,7 @@ impl LockManager {
     pub fn lock(&self, key: &LockKey) -> CargoResult<()> {
         let locks = self.locks.read().unwrap();
         if let Some(lock) = locks.get(&key) {
+            release_to_convert(lock.file());
             flock::lock_exclusive(lock.file())?;
         } else {
             bail!("lock was not found in lock manager: {key}");
@@ -126,6 +128,7 @@ impl LockManager {
         let Some(lock) = locks.get(key) else {
             bail!("lock was not found in lock manager: {key}");
         };
+        release_to_convert(lock.file());
         match flock::try_lock_exclusive(lock.file()) {
             Ok(()) => Ok(true),
             Err(std::fs::TryLockError::WouldBlock) => Ok(false),
@@ -140,6 +143,7 @@ impl LockManager {
         let Some(lock) = locks.get(key) else {
             bail!("lock was not found in lock manager: {key}");
         };
+        release_to_convert(lock.file());
         flock::lock_shared(lock.file())?;
         Ok(())
     }
@@ -152,6 +156,16 @@ impl LockManager {
         };
 
         Ok(())
+    }
+}
+
+/// Windows does not convert a lock: the shared lock of a handle refuses it the
+/// exclusive one, and an exclusive one stays under a new shared one. Drop what
+/// the handle holds before it takes another.
+fn release_to_convert(file: &File) {
+    if cfg!(windows) {
+        // An error when it holds nothing.
+        let _ = flock::unlock(file);
     }
 }
 

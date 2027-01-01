@@ -12,14 +12,21 @@ use cargo_util::collections::HashMap;
 use std::{
     fmt::{Display, Formatter},
     path::PathBuf,
-    sync::RwLock,
     sync::atomic::{AtomicBool, Ordering},
+    sync::{Mutex, RwLock},
 };
 use tracing::instrument;
+
+const IN_USE_LOCK: &str = ".cargo-in-use.lock";
 
 /// A struct to store the lock handles for build units during compilation.
 pub struct LockManager {
     locks: RwLock<HashMap<LockKey, FileLock>>,
+    /// A second shared lock per unit, never released while this Cargo runs.
+    /// The unit lock is released while a dirty unit waits for its job, and
+    /// another Cargo's `build.gc` removes no directory with a lock it cannot
+    /// take.
+    claims: Mutex<Vec<FileLock>>,
     /// Whether a job may block on a unit's exclusive lock; see [`Contended`].
     may_block: AtomicBool,
 }
@@ -46,6 +53,7 @@ impl LockManager {
     pub fn new() -> Self {
         Self {
             locks: RwLock::new(HashMap::default()),
+            claims: Mutex::new(Vec::new()),
             may_block: AtomicBool::new(false),
         }
     }
@@ -85,6 +93,14 @@ impl LockManager {
                 build_runner.files().unit_hash(unit)
             );
             let lock = fs.open_ro_shared_create(&key.0, build_runner.bcx.gctx, &lock_msg)?;
+            // After the unit lock, which waits for a removal in progress.
+            let claim = key.0.with_file_name(IN_USE_LOCK);
+            let claim = Filesystem::new(claim.clone()).open_ro_shared_create(
+                &claim,
+                build_runner.bcx.gctx,
+                &lock_msg,
+            )?;
+            self.claims.lock().unwrap().push(claim);
             locks.insert(key.clone(), lock);
         }
 

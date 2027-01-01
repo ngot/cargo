@@ -686,3 +686,84 @@ fn crossed_stale_units_do_not_deadlock() {
         }
     }
 }
+
+/// A build releases the lock of a unit it is going to rebuild until its job
+/// starts. The collection of a build that finishes in that window must not
+/// remove the unit.
+#[cargo_test]
+fn gc_keeps_units_another_build_has_yet_to_compile() {
+    let p = git::new("foo", |p| {
+        p.file(
+            "Cargo.toml",
+            "[workspace]\nresolver = \"2\"\nmembers = [\"app\", \"slow\", \"other\"]\n",
+        )
+        .file(
+            "app/Cargo.toml",
+            r#"
+                [package]
+                name = "app"
+                version = "0.1.0"
+                edition = "2021"
+
+                [dependencies]
+                slow = { path = "../slow" }
+            "#,
+        )
+        .file("app/src/lib.rs", "")
+        .file("slow/Cargo.toml", &basic_manifest("slow", "0.1.0"))
+        .file("slow/src/lib.rs", "")
+        .file(
+            "slow/build.rs",
+            r#"
+                use std::path::Path;
+
+                fn main() {
+                    println!("cargo:rerun-if-changed=build.rs");
+                    std::fs::write("../started", "").unwrap();
+                    for _ in 0..600 {
+                        if Path::new("../gate").exists() {
+                            return;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                    }
+                    panic!("the gate never opened");
+                }
+            "#,
+        )
+        .file("other/Cargo.toml", &basic_manifest("other", "0.1.0"))
+        .file("other/src/lib.rs", "")
+    });
+    // Another checkout: its build takes no lock of this one's target-dir.
+    let worktree = paths::root().join("wt");
+    git2::Repository::open(p.root())
+        .unwrap()
+        .worktree("wt", &worktree, Some(&git2::WorktreeAddOptions::new()))
+        .unwrap();
+
+    let waiting = fork_cargo(&p, "build -p app")
+        .build_command()
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !p.root().join("started").exists() {
+        assert!(std::time::Instant::now() < deadline, "no build script");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    // Everything that is not in this build and not locked is over the limit.
+    fork_cargo(&p, "build -p other")
+        .cwd(&worktree)
+        .env("CARGO_BUILD_GC_FREQUENCY", "always")
+        .env("CARGO_BUILD_GC_MAX_SIZE", "1B")
+        .run();
+    fs::write(p.root().join("gate"), "").unwrap();
+
+    let output = waiting.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

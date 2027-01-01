@@ -52,6 +52,7 @@ fn binary_with_debug() {
 [ROOT]/foo/build-dir/debug/build/foo/[HASH]/out/foo[..][EXE]
 [ROOT]/foo/build-dir/debug/build/foo/[HASH]/out/foo[..].d
 [ROOT]/foo/build-dir/debug/build/foo/[HASH]/.lock
+[ROOT]/foo/build-dir/debug/build/foo/[HASH]/.cargo-in-use.lock
 
 "#]]);
 
@@ -110,6 +111,7 @@ fn binary_with_release() {
 [ROOT]/foo/build-dir/release/build/foo/[HASH]/out/foo[..][EXE]
 [ROOT]/foo/build-dir/release/build/foo/[HASH]/out/foo[..].d
 [ROOT]/foo/build-dir/release/build/foo/[HASH]/.lock
+[ROOT]/foo/build-dir/release/build/foo/[HASH]/.cargo-in-use.lock
 
 "#]]);
 
@@ -228,6 +230,7 @@ fn should_default_to_target() {
 [ROOT]/foo/target/debug/foo[EXE]
 [ROOT]/foo/target/debug/foo.d
 [ROOT]/foo/target/debug/build/foo/[HASH]/.lock
+[ROOT]/foo/target/debug/build/foo/[HASH]/.cargo-in-use.lock
 
 "#]]);
 }
@@ -257,6 +260,7 @@ fn should_respect_env_var() {
 [ROOT]/foo/build-dir/debug/build/foo/[HASH]/out/foo[..].d
 [ROOT]/foo/build-dir/debug/build/foo/[HASH]/.lock
 [ROOT]/foo/build-dir/debug/build/foo/[HASH]/fingerprint/output-bin-foo
+[ROOT]/foo/build-dir/debug/build/foo/[HASH]/.cargo-in-use.lock
 
 "#]]);
 }
@@ -321,6 +325,9 @@ fn build_script_should_output_to_build_dir() {
 [ROOT]/foo/build-dir/debug/build/foo/[HASH]/.lock
 [ROOT]/foo/build-dir/debug/build/foo/[HASH]/fingerprint/output-bin-foo
 [ROOT]/foo/build-dir/debug/build/foo/[HASH]/fingerprint/output-build-script-build-script-build
+[ROOT]/foo/build-dir/debug/build/foo/[HASH]/.cargo-in-use.lock
+[ROOT]/foo/build-dir/debug/build/foo/[HASH]/.cargo-in-use.lock
+[ROOT]/foo/build-dir/debug/build/foo/[HASH]/.cargo-in-use.lock
 
 "#]]);
 }
@@ -387,6 +394,9 @@ fn cargo_tmpdir_should_output_to_build_dir() {
 [ROOT]/foo/build-dir/debug/build/foo/[HASH]/fingerprint/output-bin-foo
 [ROOT]/foo/build-dir/debug/build/foo/[HASH]/fingerprint/output-test-integration-test-foo
 [ROOT]/foo/build-dir/debug/build/foo/[HASH]/fingerprint/output-test-bin-foo
+[ROOT]/foo/build-dir/debug/build/foo/[HASH]/.cargo-in-use.lock
+[ROOT]/foo/build-dir/debug/build/foo/[HASH]/.cargo-in-use.lock
+[ROOT]/foo/build-dir/debug/build/foo/[HASH]/.cargo-in-use.lock
 
 "#]]);
 
@@ -434,6 +444,7 @@ fn examples_should_output_to_build_dir_and_uplift_to_target_dir() {
 [ROOT]/foo/build-dir/debug/build/foo/[HASH]/out/foo[..][EXE]
 [ROOT]/foo/build-dir/debug/build/foo/[HASH]/out/foo[..].d
 [ROOT]/foo/build-dir/debug/build/foo/[HASH]/.lock
+[ROOT]/foo/build-dir/debug/build/foo/[HASH]/.cargo-in-use.lock
 
 "#]]);
 
@@ -492,6 +503,8 @@ fn benches_should_output_to_build_dir() {
 [ROOT]/foo/build-dir/.rustc_info.json
 [ROOT]/foo/build-dir/debug/build/foo/[HASH]/fingerprint/output-bin-foo
 [ROOT]/foo/build-dir/debug/build/foo/[HASH]/fingerprint/output-test-bench-foo
+[ROOT]/foo/build-dir/debug/build/foo/[HASH]/.cargo-in-use.lock
+[ROOT]/foo/build-dir/debug/build/foo/[HASH]/.cargo-in-use.lock
 
 "#]]);
 
@@ -569,6 +582,7 @@ fn cargo_rustdoc_json_should_output_to_target_dir() {
 [ROOT]/foo/build-dir/debug/build/foo/[HASH]/fingerprint/doc-lib-foo.timestamp
 [ROOT]/foo/build-dir/debug/build/foo/[HASH]/out/foo.json
 [ROOT]/foo/build-dir/debug/build/foo/[HASH]/.lock
+[ROOT]/foo/build-dir/debug/build/foo/[HASH]/.cargo-in-use.lock
 
 "#
     ]);
@@ -620,6 +634,7 @@ fn cargo_package_should_build_in_build_dir_and_output_to_target_dir() {
 [ROOT]/foo/build-dir/package/foo-0.0.1/src/main.rs
 [ROOT]/foo/build-dir/CACHEDIR.TAG
 [ROOT]/foo/build-dir/package/tmp-crate/foo-0.0.1.crate
+[ROOT]/foo/build-dir/debug/build/foo/[HASH]/.cargo-in-use.lock
 
 "#]]);
 
@@ -696,6 +711,7 @@ fn cargo_clean_should_clean_the_target_dir_and_build_dir() {
 [ROOT]/foo/build-dir/debug/build/foo/[HASH]/out/foo[..][EXE]
 [ROOT]/foo/build-dir/debug/build/foo/[HASH]/out/foo[..].d
 [ROOT]/foo/build-dir/debug/build/foo/[HASH]/.lock
+[ROOT]/foo/build-dir/debug/build/foo/[HASH]/.cargo-in-use.lock
 
 "#]]);
 
@@ -779,6 +795,8 @@ fn cargo_clean_should_remove_correct_files() {
 [ROOT]/foo/build-dir/debug/build/foo/[HASH]/fingerprint/output-bin-foo
 [ROOT]/foo/build-dir/debug/build/bar/[HASH]/.lock
 [ROOT]/foo/build-dir/debug/build/foo/[HASH]/.lock
+[ROOT]/foo/build-dir/debug/build/bar/[HASH]/.cargo-in-use.lock
+[ROOT]/foo/build-dir/debug/build/foo/[HASH]/.cargo-in-use.lock
 
 "#]]);
 
@@ -800,6 +818,7 @@ fn cargo_clean_should_remove_correct_files() {
 [ROOT]/foo/build-dir/debug/build/foo/[HASH]/fingerprint/bin-foo.timestamp
 [ROOT]/foo/build-dir/debug/build/foo/[HASH]/.lock
 [ROOT]/foo/build-dir/debug/build/foo/[HASH]/fingerprint/output-bin-foo
+[ROOT]/foo/build-dir/debug/build/foo/[HASH]/.cargo-in-use.lock
 
 "#]]);
 }
@@ -942,6 +961,7 @@ fn template_workspace_root() {
 [ROOT]/foo/build-dir/debug/build/foo/[HASH]/out/foo[..][EXE]
 [ROOT]/foo/build-dir/debug/build/foo/[HASH]/out/foo[..].d
 [ROOT]/foo/build-dir/debug/build/foo/[HASH]/.lock
+[ROOT]/foo/build-dir/debug/build/foo/[HASH]/.cargo-in-use.lock
 
 "#]]);
 
@@ -993,6 +1013,7 @@ fn template_cargo_cache_home() {
 [ROOT]/home/.cargo/build-dir/debug/build/foo/[HASH]/out/foo[..][EXE]
 [ROOT]/home/.cargo/build-dir/debug/build/foo/[HASH]/out/foo[..].d
 [ROOT]/home/.cargo/build-dir/debug/build/foo/[HASH]/.lock
+[ROOT]/home/.cargo/build-dir/debug/build/foo/[HASH]/.cargo-in-use.lock
 
 "#]]);
 
@@ -1058,6 +1079,7 @@ fn template_workspace_path_hash() {
 [ROOT]/foo/foo/[HASH]/build-dir/debug/build/foo/[HASH]/out/foo[..][EXE]
 [ROOT]/foo/foo/[HASH]/build-dir/debug/build/foo/[HASH]/out/foo[..].d
 [ROOT]/foo/foo/[HASH]/build-dir/debug/build/foo/[HASH]/.lock
+[ROOT]/foo/foo/[HASH]/build-dir/debug/build/foo/[HASH]/.cargo-in-use.lock
 
 "#]]);
 
@@ -1129,6 +1151,7 @@ fn template_workspace_path_hash_should_handle_symlink() {
 [ROOT]/foo/foo/[HASH]/build-dir/debug/build/foo/[HASH]/out/foo-[HASH].d
 [ROOT]/foo/foo/[HASH]/build-dir/debug/build/foo/[HASH]/out/libfoo-[HASH].rmeta
 [ROOT]/foo/foo/[HASH]/build-dir/debug/build/foo/[HASH]/.lock
+[ROOT]/foo/foo/[HASH]/build-dir/debug/build/foo/[HASH]/.cargo-in-use.lock
 
 "#]]);
 
@@ -1172,6 +1195,7 @@ fn template_workspace_path_hash_should_handle_symlink() {
 [ROOT]/foo/foo/[HASH]/build-dir/debug/build/foo/[HASH]/out/foo-[HASH].d
 [ROOT]/foo/foo/[HASH]/build-dir/debug/build/foo/[HASH]/out/libfoo-[HASH].rmeta
 [ROOT]/foo/foo/[HASH]/build-dir/debug/build/foo/[HASH]/.lock
+[ROOT]/foo/foo/[HASH]/build-dir/debug/build/foo/[HASH]/.cargo-in-use.lock
 
 "#]]);
 
@@ -1368,6 +1392,7 @@ fn new_layout_opt_out() {
 [ROOT]/foo/build-dir/debug/build/foo/[HASH]/out/foo[..].d
 [ROOT]/foo/build-dir/debug/build/foo/[HASH]/.lock
 [ROOT]/foo/build-dir/debug/build/foo/[HASH]/fingerprint/output-bin-foo
+[ROOT]/foo/build-dir/debug/build/foo/[HASH]/.cargo-in-use.lock
 
 "#]]);
 

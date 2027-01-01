@@ -71,7 +71,8 @@
 //!
 //! Units of the current build are never removed, nor are units another Cargo
 //! holds a lock on (`-Zfine-grain-locking` keeps a shared lock on every unit
-//! a build uses), nor incremental dirs a running rustc has locked.
+//! a build uses, from planning it to the end of the build), nor incremental
+//! dirs a running rustc has locked.
 //! Removing anything else is always safe: at worst it is rebuilt. Only the
 //! new build-dir layout is handled.
 //!

@@ -1238,7 +1238,7 @@ mod tests {
         let mut claim = None;
         remove_with(&unit, &mut Removed::default(), || {
             let lock = fs::File::open(unit.join(".lock")).unwrap();
-            if flock::try_lock_shared(&lock).is_ok() {
+            if lock.try_lock_shared().is_ok() {
                 let file = fs::File::create(unit.join(".cargo-in-use.lock")).unwrap();
                 flock::lock_shared(&file).unwrap();
                 claim = Some(file);

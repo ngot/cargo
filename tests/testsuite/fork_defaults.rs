@@ -772,6 +772,9 @@ fn gc_keeps_units_another_build_has_yet_to_compile() {
 /// The collection removes a unit while it holds the unit's lock, so a build
 /// that waited for that lock has locked a file that is gone, and shuts out
 /// nobody. It must lock the unit anew. The test plays the collection.
+/// Windows cannot rename a unit away while the build has its lock file open,
+/// so there the collection keeps it.
+#[cfg(unix)]
 #[cargo_test]
 fn a_build_that_waited_for_a_removed_unit_locks_it_anew() {
     let p = git::new("foo", |p| {

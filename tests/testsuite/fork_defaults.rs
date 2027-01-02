@@ -3,6 +3,7 @@
 //! `__CARGO_FORK_DEFAULTS_OPT_OUT=1`; these tests remove it.
 
 use std::fs;
+use std::io::{BufRead, Read};
 use std::path::PathBuf;
 
 use crate::prelude::*;
@@ -766,4 +767,44 @@ fn gc_keeps_units_another_build_has_yet_to_compile() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+/// The collection removes a unit while it holds the unit's lock, so a build
+/// that waited for that lock has locked a file that is gone, and shuts out
+/// nobody. It must lock the unit anew. The test plays the collection.
+#[cargo_test]
+fn a_build_that_waited_for_a_removed_unit_locks_it_anew() {
+    let p = git::new("foo", |p| {
+        p.file("Cargo.toml", &basic_manifest("foo", "0.1.0"))
+            .file("src/lib.rs", "")
+    });
+    fork_cargo(&p, "build").run();
+    let lock = unit_locks("foo").pop().unwrap();
+    let dir = fs::read_dir(shared_build_dir().join("debug/build/foo"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    lock.lock().unwrap();
+
+    let mut waiting = fork_cargo(&p, "build")
+        .build_command()
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stderr = std::io::BufReader::new(waiting.stderr.take().unwrap());
+    let mut output = String::new();
+    while !output.contains("waiting for file lock on foo") {
+        assert!(stderr.read_line(&mut output).unwrap() > 0, "{output}");
+    }
+    let removed = dir.with_extension("removing");
+    fs::rename(&dir, &removed).unwrap();
+    fs::remove_dir_all(&removed).unwrap();
+    drop(lock);
+
+    stderr.read_to_string(&mut output).unwrap();
+    assert!(waiting.wait().unwrap().success(), "{output}");
+    assert!(dir.join(".lock").is_file(), "built an unlocked unit");
 }

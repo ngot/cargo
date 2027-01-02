@@ -3,7 +3,6 @@
 //! `__CARGO_FORK_DEFAULTS_OPT_OUT=1`; these tests remove it.
 
 use std::fs;
-use std::io::{BufRead, Read};
 use std::path::PathBuf;
 
 use crate::prelude::*;
@@ -777,6 +776,8 @@ fn gc_keeps_units_another_build_has_yet_to_compile() {
 #[cfg(unix)]
 #[cargo_test]
 fn a_build_that_waited_for_a_removed_unit_locks_it_anew() {
+    use std::io::{BufRead, Read};
+
     let p = git::new("foo", |p| {
         p.file("Cargo.toml", &basic_manifest("foo", "0.1.0"))
             .file("src/lib.rs", "")

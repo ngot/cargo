@@ -12,13 +12,23 @@ use cargo_util::collections::HashMap;
 use std::{
     fmt::{Display, Formatter},
     fs::File,
-    path::PathBuf,
+    io::ErrorKind,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
     sync::{Mutex, RwLock},
 };
 use tracing::instrument;
 
 const IN_USE_LOCK: &str = ".cargo-in-use.lock";
+
+/// Whether `file` is still the file at `path`, not one removed or replaced.
+fn is_at(file: &File, path: &Path) -> CargoResult<bool> {
+    match same_file::Handle::from_path(path) {
+        Ok(at_path) => Ok(at_path == same_file::Handle::from_file(file.try_clone()?)?),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e.into()),
+    }
+}
 
 /// A struct to store the lock handles for build units during compilation.
 pub struct LockManager {
@@ -87,20 +97,30 @@ impl LockManager {
         if let Some(lock) = locks.get_mut(&key) {
             flock::lock_shared(lock.file())?;
         } else {
-            let fs = Filesystem::new(key.0.clone());
             let lock_msg = format!(
                 "{} ({})",
                 unit.pkg.name(),
                 build_runner.files().unit_hash(unit)
             );
-            let lock = fs.open_ro_shared_create(&key.0, build_runner.bcx.gctx, &lock_msg)?;
-            // After the unit lock, which waits for a removal in progress.
-            let claim = key.0.with_file_name(IN_USE_LOCK);
-            let claim = Filesystem::new(claim.clone()).open_ro_shared_create(
-                &claim,
-                build_runner.bcx.gctx,
-                &lock_msg,
-            )?;
+            let open = |path: &Path| {
+                Filesystem::new(path.to_path_buf()).open_ro_shared_create(
+                    path,
+                    build_runner.bcx.gctx,
+                    &lock_msg,
+                )
+            };
+            let claim_path = key.0.with_file_name(IN_USE_LOCK);
+            // `build.gc` may remove the unit while this waits for its lock: the
+            // lock is then on a deleted file and shuts out nobody, so lock
+            // whatever is at the path now.
+            let (lock, claim) = loop {
+                let lock = open(&key.0)?;
+                // After the unit lock, which waits for a removal in progress.
+                let claim = open(&claim_path)?;
+                if is_at(lock.file(), &key.0)? && is_at(claim.file(), &claim_path)? {
+                    break (lock, claim);
+                }
+            };
             self.claims.lock().unwrap().push(claim);
             locks.insert(key.clone(), lock);
         }

@@ -1053,34 +1053,76 @@ fn profile_dirs(root: &Path) -> CargoResult<Vec<PathBuf>> {
 /// Removes a directory, returning the bytes freed. Skips build units another
 /// Cargo holds the lock of, and incremental dirs whose session a running
 /// rustc has locked (`s-*.lock`).
+///
+/// A unit is renamed away before it is deleted, so that a build finds either
+/// the whole unit or none.
 fn remove(path: &Path, removed: &mut Removed) -> CargoResult<u64> {
-    let mut lock_files = vec![path.join(".lock")];
-    if let Ok(entries) = fs::read_dir(path) {
-        lock_files.extend(
-            entries
-                .flatten()
-                .map(|e| e.path())
-                .filter(|p| p.extension().is_some_and(|e| e == "lock")),
-        );
-    }
+    remove_with(path, removed, || {})
+}
+
+/// [`remove`], with `between` run between its first and second look at the lock
+/// files, where a test plays a build.
+fn remove_with(path: &Path, removed: &mut Removed, between: impl FnOnce()) -> CargoResult<u64> {
     // Held until the directory is gone.
-    let mut _locks = Vec::new();
-    for lock_file in lock_files {
-        let Ok(file) = fs::File::open(&lock_file) else {
-            continue;
-        };
-        match flock::try_lock_exclusive(&file) {
-            Ok(()) => _locks.push(file),
-            Err(fs::TryLockError::WouldBlock) => {
-                debug!("build.gc skipping {}: in use", path.display());
+    let mut locks = Vec::new();
+    let mut try_lock = |file: fs::File| match flock::try_lock_exclusive(&file) {
+        Ok(()) => {
+            locks.push(file);
+            Ok(true)
+        }
+        Err(fs::TryLockError::WouldBlock) => {
+            debug!("build.gc skipping {}: in use", path.display());
+            Ok(false)
+        }
+        Err(fs::TryLockError::Error(e)) => Err(e),
+    };
+    // A unit (`build/<pkg>/<hash>`) is locked before its lock files are listed:
+    // a build takes `.lock` first, so none can add one afterwards.
+    let unit_lock = path.join(".lock");
+    let is_unit = path
+        .parent()
+        .and_then(Path::parent)
+        .is_some_and(|dir| dir.ends_with("build"));
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(is_unit)
+        .create(is_unit)
+        .truncate(false)
+        .open(&unit_lock);
+    if let Ok(file) = file {
+        if !try_lock(file)? {
+            return Ok(0);
+        }
+    }
+    between();
+    if let Ok(entries) = fs::read_dir(path) {
+        for lock_file in entries.flatten().map(|e| e.path()) {
+            if lock_file == unit_lock || lock_file.extension().is_none_or(|e| e != "lock") {
+                continue;
+            }
+            let Ok(file) = fs::File::open(&lock_file) else {
+                continue;
+            };
+            if !try_lock(file)? {
                 return Ok(0);
             }
-            Err(fs::TryLockError::Error(e)) => return Err(e.into()),
         }
     }
     let size = cargo_util::du(path, &[]).unwrap_or(0);
     debug!("build.gc removing {}", path.display());
-    paths::remove_dir_all(path)?;
+    let mut doomed = path.to_path_buf();
+    if is_unit {
+        // Windows cannot rename a directory with open files, the lock files
+        // here. A build that opens one now keeps the rename from happening.
+        #[cfg(windows)]
+        locks.clear();
+        doomed.as_mut_os_string().push(".removing");
+        if let Err(e) = fs::rename(path, &doomed) {
+            debug!("build.gc skipping {}: {e}", path.display());
+            return Ok(0);
+        }
+    }
+    paths::remove_dir_all(&doomed)?;
     removed.count += 1;
     removed.bytes += size;
     Ok(size)
@@ -1184,6 +1226,30 @@ fn touch(path: &Path, time: FileTime) -> CargoResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_claim_added_during_a_removal_is_not_missed() {
+        let tmp = std::env::temp_dir().join(format!("build-dir-gc-claim-{}", std::process::id()));
+        let unit = tmp.join("debug/build/pkg/hash");
+        fs::create_dir_all(&unit).unwrap();
+        fs::write(unit.join(".lock"), "").unwrap();
+
+        // What a build does: lock `.lock`, add a claim, let `.lock` go.
+        let mut claim = None;
+        remove_with(&unit, &mut Removed::default(), || {
+            let lock = fs::File::open(unit.join(".lock")).unwrap();
+            if flock::try_lock_shared(&lock).is_ok() {
+                let file = fs::File::create(unit.join(".cargo-in-use.lock")).unwrap();
+                flock::lock_shared(&file).unwrap();
+                claim = Some(file);
+            }
+        })
+        .unwrap();
+
+        // Either the build was kept out, or the unit it claimed is still there.
+        assert_eq!(unit.is_dir(), claim.is_some(), "removed a claimed unit");
+        let _ = fs::remove_dir_all(&tmp);
+    }
 
     #[test]
     fn legacy_unit_dirs() {
